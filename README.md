@@ -16,7 +16,7 @@ Host the folder on GitHub Pages (Settings, Pages, deploy from `main`, root folde
 | E (hold) | Scan a vehicle |
 | Space | Jump, jump again in the air, handbrake |
 | Shift | Sprint, boost, afterburner |
-| Click (F to put away) | Unfold the weapon and fire |
+| Click (F to put away) | Unfold the weapon and fire. The motorcycle robot slashes with blades. While riding, F swings them out to the sides |
 | 1 to 8 | Switch between scanned forms |
 | H (hold) | Repair, as a robot |
 | K | Take a test hit, to see the damage |
@@ -30,15 +30,21 @@ Each form has its own armor bar. At 75, 50 and 25 % a plate breaks off, flies aw
 
 ## Files
 
-- `js/` game code: `game.js` (main loop), `robot.js` (parts and transformation), `anim.js` (walking and aiming), `physics.js` (vehicles), `world.js` (map and biomes), `destruct.js` (breaking the world), `damage.js` (breaking the robots), `fx.js`, `audio.js`, `env.js`
-- `blender/` the models. Open any `.blend` in Blender and scrub the timeline to see vehicle turn into robot (frames 1 to 37 for the scout, supercar, jet mech and titan, 1 to 75 for the others). The game models come from the Python scripts: edit them, then run `pip install bpy` and `python3 build.py truck tank bike proto world nature`, or `python3 export_game.py scout blade raptor titan` for the four new robots
+- `js/` game code: `game.js` (main loop), `robot.js` (parts and transformation), `anim.js` (walking and aiming), `physics.js` (vehicles), `world.js` (map and biomes), `destruct.js` (breaking the world), `damage.js` (breaking the robots), `stunts.js` (each robot's own transformation move), `reforge.js` (one robot rebuilding into another), `fx.js`, `audio.js`, `env.js`
+- `blender/` the models. Open any `.blend` in Blender and scrub the timeline to see vehicle turn into robot (frames 1 to 37 for the scout, supercar, jet mech, titan and motorcycle, 1 to 75 for the others). The game models come from the Python scripts: edit them, then run `pip install bpy` and `python3 build.py truck tank proto world nature`, or `python3 export_game.py scout blade raptor titan recon` for the five new robots
 - `assets/` the built models the game loads
 - `tools/model.html` model test page
 - `lib/` Three.js (MIT licence)
 
 ## How a transformation works
 
-Each form is about 80 to 210 rigid parts. Every part has one place on the vehicle and one on the robot, and only slides, folds and rotates between them. Nothing is stretched, morphed or faded. Panels are cut into smaller plates that ripple one after another and sweep around the limbs, while telescoping struts carry them. A change takes 1.3 to 1.6 seconds. The scout, supercar, jet mech and titan use a 1.2 second change made in Blender and played back in the game.
+Each form is about 80 to 210 rigid parts. Every part has one place on the vehicle and one on the robot, and only slides, folds and rotates between them. Nothing is stretched, morphed or faded. Panels are cut into smaller plates that ripple one after another and sweep around the limbs, while telescoping struts carry them. The scout, supercar, jet mech, titan and motorcycle use a change made in Blender and played back in the game. It takes 1.2 seconds, a little longer for the two aircraft. On top of it every robot has its own moves, standing still and at speed: flips, rolls, spins and leaps, listed at the top of `js/stunts.js`.
+
+Switching from one robot to another folds each old plate flat, turns it inside out and opens it as a plate of the new robot, growing or shrinking on the way.
+
+## Sizes
+
+All forms are true to each other. The motorcycle is 2.2 m long (robot 2.9 m), the cars 4.3 and 4.8 m (5.2 m), the jet 17 m (13 m) and the transport plane 38 m (23 m). The scale numbers are at the top of `js/robot.js`.
 
 ## How things break
 
