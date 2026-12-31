@@ -1,5 +1,6 @@
 // Small rigid-body physics: sprung wheels, tyre grip, wings. Behaviour comes from the forces, not scripts.
 import * as THREE from 'three';
+import { SCALE } from './robot.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export const G = 14; const Y = V(0, 1, 0);
 const a = V(), b = V(), c = V(), n = V(), f = V(), s = V(), F = V(), t1 = V(), t2 = V(), dq = new THREE.Quaternion(), iq = new THREE.Quaternion();
@@ -39,20 +40,21 @@ export function boxPts(x, y0, y1, z, cg, k = 5) { const P = []; for (const y of 
 /** what a form behaves like: 'jet' for anything that flies */
 export const clsOf = k => SPEC[k]?.cls || (SPEC[k]?.snd ? 'car' : k);
 export const SPEC = { // m mass, spool: seconds for the engine to answer, slick: how much soft ground matters
-  bike: { m: 330, cg: .55, drive: 17, power: 420, top: 66, brake: 14, mu: 1.35, steer: .5, droop: .11, zeta: .42, boost: 13, lat: .96, base: 1.94, spool: .10, slick: .85 },
+  bike: { m: 260, cg: .55, drive: 17, power: 420, top: 66, brake: 14, mu: 1.35, steer: .5, droop: .11, zeta: .42, boost: 13, lat: .96, base: 2.0, spool: .10, slick: .85 },
   truck: { m: 9800, cg: 1.15, drive: 8.5, power: 120, top: 33, brake: 12, mu: 1.12, steer: .50, droop: .24, zeta: .32, boost: 5, lat: .62, base: 4.4, spool: .5, slick: .55 },
   tank: { m: 41000, cg: 1.0, drive: 7.5, power: 95, top: 19, brake: 11, mu: 1.15, steer: 0, droop: .20, zeta: .34, boost: 5, lat: .45, base: 4.2, spool: .6, slick: .4 },
   scout: { m: 1150, cg: .45, drive: 14, power: 330, top: 54, brake: 17, mu: 1.32, steer: .60, droop: .14, zeta: .36, boost: 9, lat: .34, base: 2.58, spool: .16, slick: .9, snd: 'car' },
   blade: { m: 1350, cg: .36, drive: 18, power: 620, top: 76, brake: 20, mu: 1.55, steer: .52, droop: .09, zeta: .42, boost: 14, lat: .30, base: 2.77, spool: .12, slick: 1.05, snd: 'super' },
-  raptor: { cls: 'jet', m: 7600, cg: 1.3, drive: 0, power: 0, top: 155, brake: 13, mu: 1.0, steer: .42, droop: .16, zeta: .5, boost: 26, lat: .85, base: 3.44, spool: .3, slick: .9, snd: 'jet', body: [5, 2, 8], solid: [2.4, 2.3, 8.4],
+  raptor: { cls: 'jet', m: 19000, cg: 1.3, drive: 0, power: 0, top: 155, brake: 13, mu: 1.0, steer: .60, droop: .16, zeta: .5, boost: 26, lat: .85, base: 3.44, spool: .3, slick: .9, snd: 'jet', body: [5, 2, 8], solid: [2.4, 2.3, 8.4],
     pts: [[.95, .85, 1.9, 3.3], [0, 1.3, 4.6], [3.25, 1.6, -1.6], [-3.25, 1.6, -1.6], [1.5, 2.6, -3.2], [-1.5, 2.6, -3.2]], fl: { th: 22, ab: 24, v0: 18, v1: 52, roll: 5.0, rmax: 5, turn: 6.8, vr: 48, up: 58, lift: .048, drag: 1 } },
-  titan: { cls: 'jet', m: 46000, cg: 1.9, drive: 0, power: 0, top: 105, brake: 12, mu: 1.0, steer: .40, droop: .22, zeta: .55, boost: 12, lat: .85, base: 5.6, spool: .6, slick: .8, snd: 'heavy', body: [9, 4, 13], solid: [3.6, 4.4, 14.6],
+  titan: { cls: 'jet', m: 125000, cg: 1.9, drive: 0, power: 0, top: 105, brake: 12, mu: 1.0, steer: .80, droop: .22, zeta: .55, boost: 12, lat: .85, base: 5.6, spool: .6, slick: .8, snd: 'heavy', body: [9, 4, 13], solid: [3.6, 4.4, 14.6],
     pts: [[1.4, .7, 3.6, 5.6], [0, 1.8, 7.4], [7.2, 3.6, -.4], [-7.2, 3.6, -.4], [0, 5.6, -6.6], [2.7, 1.5, 2.2], [-2.7, 1.5, 2.2]], fl: { th: 14.5, ab: 11, v0: 14, v1: 38, roll: 1.9, rmax: 1.25, turn: 2.6, vr: 34, up: 48, lift: .085, drag: 1.9, lev: 80 } },
 };
+for (const f in SCALE) { const k = SPEC[f], K = SCALE[f]; for (const a of ['cg', 'droop', 'base']) k[a] *= K; for (const a of ['body', 'solid']) if (k[a]) k[a] = k[a].map(x => x * K); if (k.pts) k.pts = k.pts.map(p => p.map(x => x * K)); }      // lengths follow the size of the form
 export class Vehicle {
   constructor(rig) {
-    const k = this.k = SPEC[rig.kind]; this.kind = rig.kind; const jet = this.jet = k.cls === 'jet'; const [w, h, l] = rig.size; const b = this.body = new Body(k.m, jet ? k.body : [w, h, l], k.cg); b.rad = Math.hypot(w, l) / 2;
-    b.pts = jet ? [...boxPts(...k.pts[0], k.cg, 3), ...k.pts.slice(1).map(q => V(q[0], q[1] - k.cg, q[2]))] : rig.kind === 'bike' ? [...boxPts(.27, .45, 1.05, 1.32, k.cg, 2), V(.42, 1.12 - k.cg, .5), V(-.42, 1.12 - k.cg, .5)] : boxPts(w / 2 * .96, { truck: .85, tank: .62 }[rig.kind] || .26, h * (k.snd ? .9 : .95), l / 2 * .98, k.cg);
+    const k = this.k = SPEC[rig.kind], S = rig.k || 1; this.kind = rig.kind; const jet = this.jet = k.cls === 'jet'; const [w, h, l] = rig.size; const b = this.body = new Body(k.m, jet ? k.body : [w, h, l], k.cg); b.rad = Math.hypot(w, l) / 2;
+    b.pts = jet ? [...boxPts(...k.pts[0], k.cg, 3), ...k.pts.slice(1).map(q => V(q[0], q[1] - k.cg, q[2]))] : rig.kind === 'bike' ? [...boxPts(.25 * S, .45 * S, 1.05 * S, 1.38 * S, k.cg, 2), V(.40 * S, 1.08 * S - k.cg, .62 * S), V(-.40 * S, 1.08 * S - k.cg, .62 * S)] : boxPts(w / 2 * .96, { truck: .85, tank: .62 }[rig.kind] || .26, h * (k.snd ? .9 : .95), l / 2 * .98, k.cg);
     this.wheels = []; for (const q of rig.wheels) for (const e of q.x ? [1, -1] : [1]) this.wheels.push({ l: V(q.x * e, q.y - k.cg, q.z), r: q.r, steer: q.steer, drive: q.drive, front: q.z > 0, comp: k.droop, prev: k.droop, spin: 0, w: 0, slip: 0, on: false, side: e });
     this.nd = this.wheels.filter(w => w.drive).length || 1; this.steer = 0; this.speed = 0; this.gear = 0; this.air = 0; this.thr = 0; this.slip = 0; this.alpha = 0; this.gload = 1; this.tq = 0; this.track = [0, 0]; this.lean = 0; this.acc = 0; this.surf = null;
   }
@@ -61,9 +63,9 @@ export class Vehicle {
   step(dt, inp, world, solids) {
     const B = this.body, k = this.k, nw = this.wheels.length, up = V(0, 1, 0).applyQuaternion(B.q), fw = V(0, 0, 1).applyQuaternion(B.q), sp = B.v.dot(fw), V_ = B.v.length(); this.speed = sp; let on = 0; this.slip = 0;
     // most steering the tyres can use at this speed (wheelbase * grip / v^2), a little more when sliding on the handbrake
-    const tank = this.kind === 'tank', bike = this.kind === 'bike'; let surfMu = 1; const maxS = Math.min(k.steer, k.base * k.mu * G / Math.max(9, sp * sp) * (inp.hand ? 2.2 : bike ? .66 : 1.05) + (inp.hand ? .16 : bike ? .004 : .035)); this.steer += clamp(inp.steer * maxS - this.steer, -dt * 2.6, dt * 2.6);
+    const tank = this.kind === 'tank', bike = this.kind === 'bike'; let surfMu = 1; const maxS = Math.min(k.steer, k.base * k.mu * G / Math.max(9, sp * sp) * (inp.hand ? 2.2 : bike ? .56 : 1.05) + (inp.hand ? .16 : bike ? .004 : .035)); this.steer += clamp(inp.steer * maxS - this.steer, -dt * 2.6, dt * 2.6);
     const kk = B.m * G / (nw * k.droop), cc = 2 * k.zeta * Math.sqrt(kk * B.m / nw);
-    let thr = inp.throttle, brake = inp.brake; if (thr < 0 && sp > 1) { brake = Math.max(brake, -thr); thr = 0; } if (thr > 0 && sp < -1 && !tank) { brake = 1; thr = 0; } this.tq += (thr - this.tq) * (1 - Math.exp(-dt / k.spool)); if (brake) this.tq *= Math.exp(-dt * 9); thr = Math.abs(this.tq) < .02 ? 0 : this.tq;
+    let thr = inp.throttle, brake = inp.brake; if (thr < 0 && sp > 1) { brake = Math.max(brake, -thr); thr = 0; } if (thr > 0 && sp < -1 && !tank) { brake = 1; thr = 0; } this.tq += (thr - this.tq) * (1 - Math.exp(-dt / k.spool)); if (brake) this.tq *= Math.exp(-dt * 9); thr = Math.abs(this.tq) < .02 ? 0 : this.tq * (bike ? 1 - .75 * Math.min(1, Math.abs(this.lean) / .8) : 1);
     const gearUp = this.jet && this.gear > .5;
     for (const w of this.wheels) {
       w.on = false; w.slip = 0; if (gearUp) { w.w *= .99; w.spin += w.w * dt; continue; }

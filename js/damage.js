@@ -15,7 +15,7 @@ const ARMOR = {
   titan: [[/^fuselage_roof_front_L$/, 'shoulder_L'], [/^cockpit_guard_R$/, 'chest_frame'], [/^cargo_ramp_L$/, 'shin_frame_L']],
   truck: [[/^door\d_L$/, 'armU_L'], [/^(grille|bumper)\d_R$/, 'chest'], [/^skinU1\d_L$/, 'legT_L']],
   tank: [[/^skirtA\d_L$/, 'armU_L'], [/^glacis\d_R$/, 'chest'], [/^skirtB\d_L$/, 'legT_L']],
-  bike: [[/^tank\d_L$/, 'armU_L'], [/^cowl\d_R$/, 'chest'], [/^rump\d_L$/, 'legS_L']],
+  bike: [[/^fairing_side_front_L$/, 'shoulder_L'], [/^(fairing_front|headlight)_R$/, 'chest_frame'], [/^fairing_lower_L$/, 'thigh_frame_L']],
 };
 
 export class Damage {
@@ -31,7 +31,7 @@ export class Damage {
     e.broken = true; e.next = 0; const root = s.b.root, mid = root.localToWorld(V(0, s.b.t > .5 ? s.b.rig.height * .55 : .6, 0)); root.updateMatrixWorld(true);
     for (const p of e.parts) {
       const at = p.getWorldPosition(V()), out = at.clone().sub(mid); out.y *= .3; if (out.lengthSq() < .01) out.set(rnd(), 0, rnd()); out.normalize();
-      const g = this.geometry(s, p), z = g.boundingBox.getSize(V()), h = s.b.rig.height / 5.2, m = clamp(z.x * z.y * z.z * 900, 30, 900), b = new Body(m, [Math.max(.12, z.x), Math.max(.12, z.y), Math.max(.12, z.z)]), c = g.boundingBox.getCenter(V());
+      const g = this.geometry(s, p), z = g.boundingBox.getSize(V()), h = s.b.rig.height / 5.2, m = clamp(z.x * z.y * z.z * 900, 30, 5000), b = new Body(m, [Math.max(.12, z.x), Math.max(.12, z.y), Math.max(.12, z.z)]), c = g.boundingBox.getCenter(V());
       b.pts = boxPts(z.x / 2 * .9, -z.y / 2 * .9, z.y / 2 * .9, z.z / 2 * .9, 0, 2); b.rad = z.length() / 2; b.fric = .6; b.rest = .28; p.getWorldQuaternion(b.q); b.p.copy(c).applyQuaternion(b.q).add(at); b.v.copy(vel);
       b.impulse(out.multiplyScalar(6.5 + Math.random() * 2).add(V(0, 5.5 + Math.random() * 2, 0)).multiplyScalar(m * Math.sqrt(h)), b.p.clone().add(V(rnd(.25), rnd(.25), rnd(.25)).multiplyScalar(b.rad)));      // outward and up, a little off centre so it tumbles
       const mesh = new THREE.Mesh(g, s.mat ||= bodyMaterial(s.b.rig.pal, s.b.rig)); mesh.castShadow = mesh.receiveShadow = true; this.scene.add(mesh); this.debris.push({ b, c, mesh, age: 0, sleep: 0 }); p.userData.gone = true; p.userData.mend = 0;

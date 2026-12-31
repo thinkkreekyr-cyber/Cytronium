@@ -7,6 +7,13 @@ export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
 const poseOf = a => ({ p: V(a[0], a[1], a[2]), q: new THREE.Quaternion(a[3], a[4], a[5], a[6]) });
 
+/** how much bigger or smaller than its Blender model each form is in the world, so they are true to each other: 2.2 m motorcycle, 17 m jet, 38 m transport */
+export const SCALE = { bike: .79, raptor: 2.0, titan: 2.6 };
+function resize(rig, K) {
+  const P = a => { if (a) for (let i = 0; i < 3; i++) a[i] *= K; }; for (const b of rig.bones) { P(b.r); P(b.v); } for (const p of rig.parts) { P(p.r); P(p.v); P(p.rd); P(p.vd); P(p.vu); P(p.l); P(p.flap); }
+  for (const w of rig.wheels || []) for (const k of ['x', 'y', 'z', 'r']) w[k] *= K; for (const m of rig.muzzles || []) P(m.o); for (const k of ['height', 'sole', 'head']) if (rig[k]) rig[k] *= K; rig.size = rig.size.map(x => x * K);
+}
+
 // ---- minimal GLB reader for our own files (positions, normals, part/material/shade, indices)
 export async function loadForm(name, base = 'assets/') {
   const [buf, rig] = await Promise.all([fetch(base + name + '.glb').then(r => r.arrayBuffer()), fetch(base + name + '.json').then(r => r.json())]);
@@ -15,10 +22,11 @@ export async function loadForm(name, base = 'assets/') {
   const slice = k => { const b = js.bufferViews[k]; return buf.slice(at + b.byteOffset, at + b.byteOffset + b.byteLength); };
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(slice(0)), 3));
+  const K = rig.k = SCALE[name] || 1; if (K !== 1) { resize(rig, K); const a = g.attributes.position.array; for (let i = 0; i < a.length; i++) a[i] *= K; }
   g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(slice(1)), 4, true));
   g.setAttribute('aData', new THREE.BufferAttribute(new Uint8Array(slice(2)), 4));
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(slice(3)), 1));
-  if (rig.frames) { const b = await fetch(base + name + '.bin').then(r => r.arrayBuffer()); rig.motion = { n: rig.frames, k: rig.bones.length, w: (rig.bones.length + rig.parts.length) * 7, a: new Int16Array(b) }; }   // baked transformation: joints first, then parts
+  if (rig.frames) { const b = await fetch(base + name + '.bin').then(r => r.arrayBuffer()); rig.motion = { n: rig.frames, k: rig.bones.length, w: (rig.bones.length + rig.parts.length) * 7, a: new Int16Array(b), s: 2000 / K }; }   // baked transformation: joints first, then parts
   return { name, rig, geo: g };
 }
 
@@ -36,22 +44,22 @@ export function bodyMaterial(pal, rig = {}) {
   const gain = p => rig.motion && !p[5] ? 1.6 : 1, cap = x => Math.min(.92, x);      // the studio pictures were lit brighter than the desert sun
   const A = pal.map(p => new THREE.Vector4(cap(p[0] * gain(p)), cap(p[1] * gain(p)), cap(p[2] * gain(p)), p[3])), B = pal.map(p => new THREE.Vector2(rig.motion ? p[4] * .72 : p[4], rig.motion && p[5] ? p[5] * 1.35 : p[5]));
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 1, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
-  const U = m.userData.u = { uA: { value: A }, uB: { value: B }, uCut: { value: new THREE.Vector4(1e6, 1, 0, 0) }, uGlow: { value: 1 }, uShape: { value: 1 }, uBand: { value: new THREE.Vector4(0, 0, 1, -1e6) }, uTime: { value: 0 }, uC: { value: pal.map((_, i) => new THREE.Vector4(rig.gloss?.includes(i) ? 1 : 0, rig.weave?.includes(i) ? 1 : 0, rig.dusty?.includes(i) ? 1 : 0, rig.inky ? 1 : 0)) } };
+  const U = m.userData.u = { uA: { value: A }, uB: { value: B }, uCut: { value: new THREE.Vector4(1e6, 1, 0, 0) }, uGlow: { value: 1 }, uShape: { value: 1 }, uBand: { value: new THREE.Vector4(0, 0, 1, -1e6) }, uTime: { value: 0 }, uK: { value: rig.k || 1 }, uO: { value: A }, uRe: { value: new THREE.Vector3(1e3, 0, 1) }, uC: { value: pal.map((_, i) => new THREE.Vector4(rig.gloss?.includes(i) ? 1 : 0, rig.weave?.includes(i) ? 1 : 0, rig.dusty?.includes(i) ? 1 : 0, rig.inky ? 1 : 0)) } };
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, U);
-    s.vertexShader = `attribute vec4 aData; uniform float uShape; flat varying float vPal; varying float vAO; varying vec3 vO; varying vec3 vWp;\n` +
-      patchVertex(s.vertexShader).replace('#include <begin_vertex>', `#include <begin_vertex>\nvPal = aData.y;  vAO = mix(aData.w, aData.z, uShape) / 255.; vO = position;`)
+    s.vertexShader = `attribute vec4 aData; uniform float uShape, uK; flat varying float vPal; varying float vAO; varying vec3 vO; varying vec3 vWp;\n` +
+      patchVertex(s.vertexShader).replace('#include <begin_vertex>', `#include <begin_vertex>\nvPal = aData.y;  vAO = mix(aData.w, aData.z, uShape) / 255.; vO = position / uK;`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n
 #ifdef USE_INSTANCING\nvWp = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;\n#else\nvWp = (modelMatrix * vec4(transformed, 1.)).xyz;\n#endif`);
     s.fragmentShader = `flat varying float vPal; varying float vAO; varying vec3 vO; varying vec3 vWp;
-uniform vec4 uA[16]; uniform vec2 uB[16]; uniform vec4 uC[16]; uniform vec4 uCut, uBand; uniform float uGlow, uTime;
+uniform vec4 uA[16]; uniform vec2 uB[16]; uniform vec4 uC[16]; uniform vec4 uCut, uBand; uniform float uGlow, uTime, uK; uniform vec4 uO[16]; uniform vec3 uRe;
 float h3(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
  return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
 ` + s.fragmentShader
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
  float cutD = (vWp.y - uCut.x) * uCut.y; if (cutD > 0.) discard;`)
-      .replace('#include <color_fragment>', `int pi_ = int(vPal + .5); vec4 pA = uA[pi_]; vec2 pB = uB[pi_];
+      .replace('#include <color_fragment>', `int pi_ = int(vPal + .5); float rk = clamp((uRe.x - vO.y * uK * uRe.y) * uRe.z, 0., 1.); vec4 pA = mix(uO[pi_], uA[pi_], rk); vec2 pB = uB[pi_];
  float big = n3(vO * 2.3), fine = n3(vO * vec3(23., 7., 23.)), grit = n3(vO * 61.);
  float grime = smoothstep(.35, .9, big * .6 + fine * .4) * step(pB.y, .01) * (pi_ == 7 ? 0. : 1.);
  vec4 pC = uC[pi_]; grime *= 1. - pC.x * .85; float shade = mix(.34, 1., vAO);
@@ -63,6 +71,7 @@ float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.-2.*f);
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = clamp(pA.w + grime * .22 + (grit - .5) * .08, .04, 1.);`)
       .replace('#include <metalnessmap_fragment>', `float metalnessFactor = pB.x * (1. - .35 * grime);`)
       .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += pA.rgb * pB.y * (pi_ == 8 ? uGlow : 1.);
+ totalEmissiveRadiance += vec3(.25, .95, 1.) * rk * (1. - rk) * .07;
  float eg = exp(cutD * 14.); totalEmissiveRadiance += vec3(.25, .95, 1.) * eg * 3. * uCut.z;
  float bd = abs(dot(vWp, uBand.xyz) - uBand.w); totalEmissiveRadiance += vec3(.2, .9, 1.) * (exp(-bd * 9.) * 2.2 + smoothstep(.9, 0., bd) * .18);`)
       .replace('#include <aomap_fragment>', `reflectedLight.indirectDiffuse *= vAO; reflectedLight.indirectSpecular *= mix(.18, 1., vAO * vAO);`);
@@ -93,7 +102,7 @@ export class Robot {
       if (p.flap) { const [x, y, z, ax, ay, az, deg] = p.flap, k = d.side, q = bone.getWorldPosition(V()); d.fp = V(x * k, z, -y).sub(q); d.fa = V(ax, az * k, -ay * k).normalize(); d.fd = deg * Math.PI / 180; }
       if (this.mo && d.rd) d.hinge = hingeOf(d.r, d.rd);
       if (p.h) { d.hx = V(p.h[0], p.h[1], p.h[2]); d.ha = p.h[3]; }
-      if (rig.kind === 'bike' && /^(fork|guardF|wheelF|screen)/.test(p.n)) d.fork = 1;
+      if (rig.kind === 'bike' && /^(fork|guardF|wheelF|screen|wheel_front|fender_front|handlebar)/.test(p.n)) d.fork = 1;
       // panels orbit the limb they belong to instead of cutting straight through it
       const rad = q => Math.hypot(q.x, q.z); if (!this.mo && (limb || torso) && rad(v.p) > .06 && rad(r.p) > .06) { const a0 = Math.atan2(v.p.x, v.p.z), a1 = Math.atan2(r.p.x, r.p.z); let da = a1 - a0; da -= Math.round(da / 6.28318) * 6.28318; if (Math.abs(da) > .35) d.orb = [a0, da, rad(v.p), rad(r.p)]; }
       o.position.copy(r.p); o.quaternion.copy(r.q); bone.add(o); this.parts.push(o); this.byName[p.n] = o; sk.push(o);
@@ -118,7 +127,7 @@ export class Robot {
   livePart(p) {
     const d = p.userData, b = p.parent.userData; _v.copy(d.P); _q2.copy(d.Q);
     if (d.wheel !== undefined) { if (!this.mo) _q2.premultiply(_q.setFromAxisAngle(_x, d.spin)); if (!d.fork) _q2.premultiply(_q.setFromAxisAngle(_y, d.steer)); _v.y += d.drop; }
-    if (d.fork) { _q.setFromAxisAngle(RAKE, d.steer); _v.sub(HEAD).applyQuaternion(_q).add(HEAD); _q2.premultiply(_q); if (d.wheel === undefined) _v.y += d.drop * .5; }
+    if (d.fork) { _q.setFromAxisAngle(RAKE, d.steer); { const h = _hd.copy(HEAD).multiplyScalar(this.rig.k); _v.sub(h).applyQuaternion(_q).add(h); } _q2.premultiply(_q); if (d.wheel === undefined) _v.y += d.drop * .5; }
     if (d.link !== undefined) { const T = this.rig.track, s = d.side > 0 ? 0 : 1, ph = ((this.track[s] / T.len * T.n) % 1 + 1) % 1 / T.n; const a = this.pathAt(d.link, _l0), a0 = a.a, c = this.pathAt(d.link + ph, _l1); let y = c.y; if (y < .45 && this.sus) { const W = T.wy, S = this.sus[s]; let i = 0; while (i < W.length - 2 && c.z < W[i + 1]) i++; const k = clamp((c.z - W[i]) / (W[i + 1] - W[i])); y += (S[i] + (S[i + 1] - S[i]) * k) * clamp((.45 - y) * 6); } _v.set(d.P.x, y, c.z); let da = c.a - a0; _q2.premultiply(_q.setFromAxisAngle(_x, -da)); }
     if (d.tur) { const [tx, tz] = [this.rig.turret[0], -this.rig.turret[1]], [gy, gz] = this.rig.trun; if (d.tur === 2) { _v.z -= this.recoil * (/^mantlet/.test(p.name) ? .1 : 1); _q.setFromAxisAngle(_x, -this.turPitch); _v.y -= gy; _v.z -= gz; _v.applyQuaternion(_q); _v.y += gy; _v.z += gz; _q2.premultiply(_q); } _q.setFromAxisAngle(_y, this.turYaw); _v.x -= tx; _v.z -= tz; _v.applyQuaternion(_q); _v.x += tx; _v.z += tz; _q2.premultiply(_q); }
     d.lp.p.copy(_v).sub(b.pw).applyQuaternion(b.qi); d.lp.q.copy(b.qi).multiply(_q2); return d.lp;
@@ -126,7 +135,7 @@ export class Robot {
   /** one track of the baked motion at frame f (fractions allowed) */
   sample(i, f, p, q) {
     const m = this.mo, a = m.a, j = Math.min(m.n - 1, Math.floor(f)), k = f - j, o = j * m.w + i * 7, e = k > 0 ? o + m.w : o, L = (c, s) => (a[o + c] + (a[e + c] - a[o + c]) * k) / s;
-    p.set(L(0, 2000), L(1, 2000), L(2, 2000)); q.set(L(3, 32767), L(4, 32767), L(5, 32767), L(6, 32767)).normalize();
+    p.set(L(0, m.s), L(1, m.s), L(2, m.s)); q.set(L(3, 32767), L(4, 32767), L(5, 32767), L(6, 32767)).normalize();
   }
   /** the approved 1.2 s change, played from the bake; joints hand over to the live animation as they lock */
   poseBaked(t, w, gear) {
@@ -136,9 +145,9 @@ export class Robot {
       const d = p.userData; if (t === 1) { p.position.copy(d.r.p); p.quaternion.copy(d.r.q); } else this.sample(K + i, f, p.position, p.quaternion);
       if (near > 0) { let l = d.live ? this.livePart(p) : null; if (d.vu && gear > 0) { const k = smooth(gear); l = _lv; l.p.lerpVectors(d.v.p, d.vu.p, k); l.q.copy(d.v.q).slerp(d.vu.q, k); } if (l) { p.position.addScaledVector(_v.subVectors(l.p, d.v.p), near); _q2.copy(d.v.q).invert().premultiply(l.q); p.quaternion.premultiply(_q.identity().slerp(_q2, near)); } }   // steering, suspension and folded gear fade out first
       if (d.wheel !== undefined && d.ax && d.spin) p.quaternion.multiply(_q.setFromAxisAngle(d.ax, d.spin));
-      if (w > 0 && (t > .5 ? d.hinge : d.vd)) { const k = d.weapon ? smooth((ws - .3) / .7) : smooth(ws * 1.8); if (t > .5) hinge(p, d.hinge, k); else { p.position.lerp(d.vd.p, k); p.quaternion.slerp(d.vd.q, k); if (d.vd.p.distanceToSquared(d.v.p) > 4 && this.rig.cls === 'car') p.position.addScaledVector(_v.copy(_y).applyQuaternion(p.parent.userData.qi || _q.identity()), Math.sin(Math.PI * k) * .75); } }   // guns swing over the roof
+      if (w > 0 && (t > .5 ? d.hinge : d.vd)) { const k = d.weapon ? smooth((ws - .3) / .7) : smooth(ws * 1.8); if (t > .5) hinge(p, d.hinge, k); else { p.position.lerp(d.vd.p, k); p.quaternion.slerp(d.vd.q, k); if (d.vd.p.distanceToSquared(d.v.p) > 4 * this.rig.k ** 2 && this.rig.cls === 'car') p.position.addScaledVector(_v.copy(_y).applyQuaternion(p.parent.userData.qi || _q.identity()), Math.sin(Math.PI * k) * .75); } }   // guns swing over the roof
       if (t === 1 && this.flex && /^wing/.test(p.name)) { _q.setFromAxisAngle(_y, -d.side * this.flex * .22); p.position.applyQuaternion(_q); p.quaternion.premultiply(_q); }
-      this.armor(p, d);
+      this.armor(p, d); if (d.blade ??= /^arm_blade/.test(p.name)) { const k = 1 + 1.15 * smooth((ws - .5) / .5); if (!d.gone) p.scale.y = k; }      // the energy edge grows as it comes out
     });
   }
   /** armour that has been blown off is not drawn; a repaired plate flies back in */
@@ -190,4 +199,4 @@ export class Robot {
 /** a move from a to b as a turn about one hinge line plus a slide, so doors swing instead of drifting */
 function hingeOf(a, b) { const q = b.q.clone().multiply(a.q.clone().invert()); if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w); const t = b.p.clone().sub(a.p.clone().applyQuaternion(q)), ang = 2 * Math.acos(clamp(q.w, -1, 1)); if (ang < 1e-3) return { t }; const ax = V(q.x, q.y, q.z).normalize(), sl = t.dot(ax), tp = t.clone().addScaledVector(ax, -sl), c = tp.clone().add(ax.clone().cross(tp).divideScalar(Math.tan(ang / 2))).multiplyScalar(.5); return { ax, ang, c, sl }; }
 function hinge(p, h, k) { if (h.t) { p.position.addScaledVector(h.t, k); return; } _q.setFromAxisAngle(h.ax, h.ang * k); p.position.sub(h.c).applyQuaternion(_q).add(h.c).addScaledVector(h.ax, h.sl * k); p.quaternion.premultiply(_q); }
-const _lv = { p: V(), q: new THREE.Quaternion() }, _s = V(), _m = new THREE.Matrix4(), _g = V(), _gq = new THREE.Quaternion(), _p = V(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = V(), _x = V(1, 0, 0), _y = V(0, 1, 0), _z = V(0, 0, 1), RAKE = V(0, .74, -.38).normalize(), HEAD = V(0, 1.14, .60), _l0 = {}, _l1 = {};
+const _lv = { p: V(), q: new THREE.Quaternion() }, _s = V(), _m = new THREE.Matrix4(), _g = V(), _gq = new THREE.Quaternion(), _p = V(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = V(), _x = V(1, 0, 0), _y = V(0, 1, 0), _z = V(0, 0, 1), RAKE = V(0, .894, -.447).normalize(), HEAD = V(0, 1.07, .665), _hd = V(), _l0 = {}, _l1 = {};
